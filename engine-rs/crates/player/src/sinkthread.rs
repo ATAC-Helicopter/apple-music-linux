@@ -207,11 +207,13 @@ pub(crate) fn run<S: AudioOutputSink>(sh: Arc<Shared>, mut sink: S, period_frame
                 }
             }
             Act::Item(Item::End { epoch }) => {
-                if sh.lock().epoch != epoch {
-                    continue;
-                }
                 {
+                    // One lock for the check and the state: a seek between them would find the player still
+                    // `Playing`, do a plain flush, and then be left with a closed device and a `Draining` state.
                     let mut g = sh.lock();
+                    if g.epoch != epoch {
+                        continue;
+                    }
                     g.set_state(PlayerState::Draining);
                 }
                 sink.drain();
@@ -339,7 +341,14 @@ fn change_format<S: AudioOutputSink>(
     base: u64,
 ) {
     let from = open.as_ref().map(|o| o.fmt).unwrap_or(to);
-    sh.lock().set_state(PlayerState::Draining);
+    {
+        // The same single lock as the End handler: a seek that got in first has already moved on.
+        let mut g = sh.lock();
+        if g.epoch != epoch {
+            return;
+        }
+        g.set_state(PlayerState::Draining);
+    }
     sink.drain();
     {
         let mut g = sh.lock();
@@ -354,15 +363,23 @@ fn change_format<S: AudioOutputSink>(
     sink.close();
     *open = None;
     *sink_paused = false;
-    sh.lock().set_state(PlayerState::Opening);
+    {
+        let mut g = sh.lock();
+        if g.epoch != epoch {
+            return; // a seek or stop took over while the old format drained; its own command reopens or tears down
+        }
+        g.set_state(PlayerState::Opening);
+    }
     match open_device(sink, to) {
         Ok((neg, dup)) => {
             sink.resume();
+            // The device is open whatever happened meanwhile: record it, so the next command closes it instead of
+            // leaving it open behind a player that thinks it is closed.
+            *open = Some(Open { fmt: to, dup });
             let mut g = sh.lock();
             if g.epoch != epoch {
                 return;
             }
-            *open = Some(Open { fmt: to, dup });
             g.negotiated = Some(neg);
             g.mono_duplicated = dup;
             g.rate = to.rate;
