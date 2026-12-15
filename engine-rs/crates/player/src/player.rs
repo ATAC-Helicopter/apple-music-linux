@@ -265,9 +265,17 @@ impl Player {
         for a in aborts {
             a();
         }
+        // A device call that never returns (a hung driver) must not hang the caller with it: after the limit the player
+        // reports `Stopped` and the stuck thread is left to finish on its own.
+        let deadline = std::time::Instant::now() + STOP_LIMIT;
         let mut g = self.sh.lock();
         while g.td_ack < want && !g.shutdown {
-            g = self.sh.wait(g);
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                g.set_state(PlayerState::Stopped);
+                break;
+            }
+            g = self.sh.wait_timeout(g, left);
         }
     }
 
@@ -321,6 +329,9 @@ impl Player {
     }
 }
 
+/// The longest `stop` and the drop wait for the device thread.
+pub(crate) const STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 impl Drop for Player {
     fn drop(&mut self) {
         let aborts = self.take_aborts();
@@ -332,8 +343,15 @@ impl Drop for Player {
         for a in aborts {
             a();
         }
+        // Join with a limit: a thread stuck in a device call is detached instead of hanging the drop.
+        let deadline = std::time::Instant::now() + STOP_LIMIT;
         for t in self.threads.drain(..) {
-            let _ = t.join();
+            while !t.is_finished() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            if t.is_finished() {
+                let _ = t.join();
+            }
         }
     }
 }
