@@ -134,6 +134,12 @@ pub struct Direct {
     inner: Arc<Mutex<Inner>>,
 }
 
+/// The frame a position in milliseconds is at, for a given rate. The position comes from the request, so a huge one
+/// saturates (the source clamps it to the track) instead of overflowing.
+fn frames_at(pos_ms: i64, rate: u32) -> u64 {
+    (pos_ms.max(0) as u64).saturating_mul(u64::from(rate)) / 1000
+}
+
 /// A readable, seekable source with a name the player threads can own.
 pub trait ReadSeek: Read + Seek + Send {}
 impl<T: Read + Seek + Send> ReadSeek for T {}
@@ -354,7 +360,7 @@ impl Direct {
             g.bypass_session = None;
         }
         if start_ms > 0 && rate > 0 {
-            let _ = player.seek((start_ms as u64) * u64::from(rate) / 1000);
+            let _ = player.seek(frames_at(start_ms, rate));
         }
         Ok(())
     }
@@ -404,8 +410,11 @@ impl Direct {
             let g = self.lock();
             (g.player.clone().ok_or("no player")?, g.rate)
         };
-        let frame = (pos_ms.max(0) as u64) * u64::from(rate) / 1000;
-        p.seek(frame).map_err(|e| e.to_string())
+        let frame = frames_at(pos_ms, rate);
+        p.seek(frame).map_err(|e| e.to_string())?;
+        // A seek after the end starts the track again: it has not ended any more.
+        self.lock().ended = false;
+        Ok(())
     }
 
     pub fn set_volume(&self, percent: i32) {
@@ -640,6 +649,17 @@ pub(crate) fn try_load(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_huge_position_saturates_instead_of_overflowing() {
+        assert_eq!(frames_at(-5, 48_000), 0);
+        assert_eq!(frames_at(1000, 44_100), 44_100);
+        assert_eq!(
+            frames_at(i64::MAX, 192_000),
+            u64::MAX / 1000,
+            "saturates, then the source clamps to the track"
+        );
+    }
+
     use super::*;
     use adam_alac::fixture::{BuildOpts, PacketSet, build_fmp4};
     use adam_sink::{FakeSink, SinkError};
