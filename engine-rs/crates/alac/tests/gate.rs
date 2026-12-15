@@ -434,3 +434,30 @@ fn a_progressive_file_with_inconsistent_tables_is_refused() {
     file[count_at..count_at + 4].copy_from_slice(&n.to_be_bytes());
     assert!(PcmStream::open(Cursor::new(file), SymphoniaDecoder::new()).is_err());
 }
+
+/// A uniform-size `stsz` is 20 bytes whatever its count says, so a few bytes of file can claim billions of samples.
+/// The reader must refuse that, not allocate for it (it used to abort the whole process).
+#[test]
+fn a_progressive_file_claiming_billions_of_samples_is_refused_without_allocating() {
+    let mut file = std::fs::read(testdata("s16_44100_stereo.m4a")).unwrap();
+    let name = file.windows(4).position(|w| w == b"stsz").expect("stsz");
+    let start = name - 4;
+    let old = u32::from_be_bytes(file[start..name].try_into().unwrap()) as usize;
+    // Replace the box by a 20-byte one: version/flags, one size for every sample, and a huge count.
+    let mut tiny = Vec::new();
+    tiny.extend_from_slice(&20u32.to_be_bytes());
+    tiny.extend_from_slice(b"stsz");
+    tiny.extend_from_slice(&0u32.to_be_bytes());
+    tiny.extend_from_slice(&100u32.to_be_bytes());
+    tiny.extend_from_slice(&0xFFFF_FFF0u32.to_be_bytes());
+    let shrink = old - 20;
+    file.splice(start..start + old, tiny);
+    // Every box that contains it gets smaller by the same amount (the fixture has its moov last, so no offsets move).
+    for parent in [&b"stbl"[..], b"minf", b"mdia", b"trak", b"moov"] {
+        let at = file.windows(4).position(|w| w == parent).expect("parent box") - 4;
+        let size = u32::from_be_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+        assert!(at < start && start < at + size, "{parent:?} must contain the stsz");
+        file[at..at + 4].copy_from_slice(&((size - shrink) as u32).to_be_bytes());
+    }
+    assert!(PcmStream::open(Cursor::new(file), SymphoniaDecoder::new()).is_err());
+}

@@ -16,6 +16,9 @@ use crate::trim::Trim;
 const MAX_BOX_BYTES: u64 = 16 << 20;
 /// Largest single packet.
 const MAX_PACKET_BYTES: u32 = 4 << 20;
+/// The most packets a progressive file may declare (about 100 hours of 4096-frame packets at 44.1 kHz). The count comes
+/// straight from the file, and a 20-byte `stsz` can claim billions.
+const MAX_PROGRESSIVE_PACKETS: usize = 4 << 20;
 
 /// One ALAC packet and where it sits on the media timeline.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -446,6 +449,28 @@ fn parse_progressive(moov: &Moov, track_id: u32) -> Result<Option<ParsedFragment
     let stts = stbl.stts().ok_or_else(|| bad("no stts"))?;
     let stsc = stsc.ok_or_else(|| bad("no stsc"))?;
     let offsets = offsets.ok_or_else(|| bad("no stco or co64"))?;
+    // What the file can hold is bounded by its tables, not by the count it states: refuse a count the chunk tables
+    // cannot reach, or one no real file has, before anything is allocated for it.
+    if count > MAX_PROGRESSIVE_PACKETS {
+        return Err(bad(&format!("{count} samples is more than a file can hold")));
+    }
+    let reachable = offsets
+        .iter()
+        .enumerate()
+        .map(|(ci, _)| {
+            let chunk_no = ci as u32 + 1;
+            stsc.entries
+                .iter()
+                .rev()
+                .find(|(first, _)| *first <= chunk_no)
+                .map_or(0, |(_, n)| *n as usize)
+        })
+        .fold(0usize, usize::saturating_add);
+    if reachable < count {
+        return Err(bad(&format!(
+            "the chunks hold at most {reachable} samples, stsz says {count}"
+        )));
+    }
     let size_of = |i: usize| -> Result<u32, ReadError> {
         let s = if stsz.sample_uniform_size > 0 {
             stsz.sample_uniform_size
