@@ -114,6 +114,8 @@ struct Inner {
     player: Option<Arc<Player>>,
     device_id: Option<String>,
     player_device_id: Option<String>,
+    /// Whether the cached player's sink was made allowed to ask PipeWire to free a busy card.
+    player_pipewire: bool,
     volume: Option<u8>,
     /// The session whose track the player holds, from a successful start until a stop, a failure or a load elsewhere.
     owner: Option<String>,
@@ -128,6 +130,9 @@ struct Inner {
 }
 
 pub struct Direct {
+    /// Serialises making a player: stopping the old one and opening a device can take seconds, and must not happen under
+    /// `inner`, which `/vlc/time` and every other route take.
+    build: Mutex<()>,
     factory: Option<Arc<dyn SinkFactory>>,
     enabled: AtomicBool,
     pipewire: AtomicBool,
@@ -190,6 +195,7 @@ impl Seek for SourceReader {
 impl Direct {
     pub fn new(factory: Option<Arc<dyn SinkFactory>>) -> Direct {
         Direct {
+            build: Mutex::new(()),
             factory,
             enabled: AtomicBool::new(false),
             pipewire: AtomicBool::new(false),
@@ -285,20 +291,41 @@ impl Direct {
     }
 
     fn player(&self) -> Result<Arc<Player>, String> {
-        let mut g = self.lock();
-        if let Some(p) = &g.player
-            && g.player_device_id == g.device_id
-        {
-            return Ok(p.clone());
+        let pipewire = self.pipewire.load(Ordering::SeqCst);
+        let cached = |g: &Inner| match &g.player {
+            Some(p) if g.player_device_id == g.device_id && g.player_pipewire == pipewire => Some(p.clone()),
+            _ => None,
+        };
+        if let Some(p) = cached(&self.lock()) {
+            return Ok(p);
         }
-        if let Some(previous) = g.player.take() {
-            g.owner = None;
+        // Stopping the old player and opening the new device can each take seconds (a hung device, `pw-dump`): neither runs
+        // under `inner`, so `/vlc/time` and the other routes keep answering meanwhile.
+        let _building = self.build.lock().unwrap_or_else(|e| e.into_inner());
+        let (previous, device_id, volume) = {
+            let mut g = self.lock();
+            if let Some(p) = cached(&g) {
+                return Ok(p); // another load made it while this one waited
+            }
+            let previous = g.player.take();
+            if previous.is_some() {
+                g.owner = None;
+            }
+            (previous, g.device_id.clone(), g.volume)
+        };
+        if let Some(previous) = previous {
             previous.stop();
         }
         let factory = self.factory.as_ref().ok_or("no audio output on this platform")?;
-        let sink = factory.make(self.pipewire.load(Ordering::SeqCst), g.device_id.as_deref())?;
+        let sink = factory.make(pipewire, device_id.as_deref())?;
         let player = Arc::new(Player::new(sink, PlayerConfig::default()));
-        player.set_volume(g.volume.unwrap_or(100));
+        player.set_volume(volume.unwrap_or(100));
+        {
+            let mut g = self.lock();
+            g.player_device_id = device_id;
+            g.player_pipewire = pipewire;
+            g.player = Some(player.clone());
+        }
         if let Some(events) = player.events() {
             let inner = self.inner.clone();
             let source = Arc::downgrade(&player);
@@ -327,8 +354,6 @@ impl Direct {
                 })
                 .map_err(|e| e.to_string())?;
         }
-        g.player_device_id = g.device_id.clone();
-        g.player = Some(player.clone());
         Ok(player)
     }
 
