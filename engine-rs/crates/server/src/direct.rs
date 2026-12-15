@@ -766,6 +766,27 @@ mod tests {
 
     /// A seek asked for through the route lands at that position, not at the start: before and after a pause, backwards
     /// and forwards, and a start position given at load.
+    /// Turning the switch off while a track plays leaves that track to the direct player: the page keeps its time, pause and
+    /// seek, and only the next load goes to libvlc.
+    #[test]
+    fn switching_off_mid_track_keeps_the_track_and_sends_the_next_load_to_libvlc() {
+        let sink = FakeSink::new().manual_clock(4_800);
+        let d = direct_with(&sink);
+        let t = track(&d, stream(48_000, 480_000));
+        d.begin("s1", t, 0, 10_000).expect("plays");
+        wait_until("playing", || d.time().is_some_and(|t| t["state"] == json!("playing")));
+        d.set_enabled(false);
+        assert!(d.is_active(), "the held track stays");
+        assert!(d.time().is_some());
+        assert!(d.pause());
+        d.seek(2_000).expect("seek still works");
+        assert_eq!(
+            d.wants("s2", "alac", "song", ""),
+            Wants::No,
+            "the next load is libvlc's"
+        );
+    }
+
     #[test]
     fn seek_lands_where_it_is_asked() {
         let sink = FakeSink::new().manual_clock(4_800);

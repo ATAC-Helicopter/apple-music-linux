@@ -53,11 +53,10 @@ fn put_output(e: &Arc<Engine>, r: &Request) -> Response {
         e.direct.set_pipewire(p);
     }
     if let Some(on) = req.enabled {
+        // Switched off mid-track: the track keeps playing where it is, as a device change does, so the page's player
+        // (time, pause, seek) is not left talking to a track that vanished. The next load is libvlc's, and a libvlc load
+        // stops the direct player (`stop_for_vlc`).
         e.direct.set_enabled(on);
-        if !on {
-            // Switched off: whatever the direct player holds is let go, so the next load is libvlc's.
-            e.direct.stop();
-        }
     }
     Response::json(200, &e.direct.status())
 }
