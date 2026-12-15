@@ -184,8 +184,12 @@ pub(crate) fn run<S: AudioOutputSink>(sh: Arc<Shared>, mut sink: S, period_frame
                 fmt,
                 base,
             }) => {
-                if sh.lock().epoch != epoch {
-                    continue;
+                {
+                    let mut g = sh.lock();
+                    if g.epoch != epoch {
+                        continue;
+                    }
+                    g.cur_fmt = Some(fmt);
                 }
                 let Some(cur) = open.as_ref() else { continue };
                 if cur.fmt != fmt {
@@ -219,6 +223,7 @@ pub(crate) fn run<S: AudioOutputSink>(sh: Arc<Shared>, mut sink: S, period_frame
                     g.delay = 0;
                     g.negotiated = None;
                     g.mono_duplicated = false;
+                    g.finished = true;
                     g.set_state(PlayerState::Stopped);
                     g.emit(PlayerEvent::Finished);
                 }

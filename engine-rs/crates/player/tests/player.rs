@@ -710,3 +710,52 @@ fn plays_a_real_alac_fixture_bit_for_bit() {
     assert!(sink.heard() == want);
     assert_eq!(sink.opens()[0].container, Container::I24In32);
 }
+
+/// A seek after the track has played to its end starts it again from there: the device is reopened and the audio heard is
+/// the requested frames. (It used to answer `NotPlaying`, which the server turned into a 500.)
+#[test]
+fn a_seek_after_the_track_ended_restarts_it_from_there() {
+    let sink = FakeSink::new();
+    let (p, rx) = player(&sink);
+    p.play(Marker::new(48000, 2, 24, 5000).track()).unwrap();
+    wait_state(&p, PlayerState::Stopped);
+    assert_eq!(sink.heard(), expect(2, 0, 5000));
+    let _ = states(&rx);
+    let heard_before = sink.heard().len();
+
+    p.seek(1000).unwrap();
+    wait_state(&p, PlayerState::Stopped); // it plays the rest and ends again
+    let h = sink.heard();
+    assert_eq!(
+        &h[heard_before..],
+        &expect(2, 1000, 5000)[..],
+        "the audio after the seek is frames 1000..5000"
+    );
+    let ev = states(&rx);
+    assert!(
+        ev.contains(&st(PlayerState::Opening)) && ev.contains(&st(PlayerState::Playing)),
+        "{ev:?}"
+    );
+    assert_eq!(
+        ev.iter().filter(|e| **e == PlayerEvent::Finished).count(),
+        1,
+        "it finishes again, once: {ev:?}"
+    );
+
+    // a stop clears it: nothing to restart
+    p.play(Marker::new(48000, 2, 24, 500).track()).unwrap();
+    wait_state(&p, PlayerState::Stopped);
+    p.stop();
+    assert!(
+        matches!(p.seek(10), Err(PlayerError::NotPlaying)),
+        "a stopped player has no track to restart"
+    );
+}
+
+/// Never played: nothing to restart.
+#[test]
+fn a_seek_on_a_player_that_never_played_is_refused() {
+    let sink = FakeSink::new();
+    let (p, _rx) = player(&sink);
+    assert!(matches!(p.seek(0), Err(PlayerError::NotPlaying)));
+}
