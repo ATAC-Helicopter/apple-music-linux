@@ -365,6 +365,12 @@ impl ApiServer {
             e.spatial_dir = Some(adam_appdir::config());
             e.vlc = adam_vlc::Player::new().ok().map(Arc::new);
             e.direct = Arc::new(crate::direct::Direct::new(crate::direct::platform_factory()));
+            // Lossless playback follows the saved EQ from the first track.
+            if let (Some(v), Some(eq)) = (&e.vlc, &e.autoeq)
+                && let Ok(s) = eq.load_settings()
+            {
+                v.set_equalizer(s.vlc_equalizer());
+            }
             e
         });
 
