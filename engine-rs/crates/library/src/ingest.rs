@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use adam_core::gojson::null_default;
 use rusqlite::{Transaction, params};
 use serde::Deserialize;
-use time::OffsetDateTime;
 
 use crate::{Store, format_rfc3339};
 
@@ -220,7 +219,7 @@ fn ingest_tx(tx: &Transaction<'_>, p: &IngestPayload) -> rusqlite::Result<()> {
     }
     tx.execute(
         "INSERT OR REPLACE INTO meta(key,value) VALUES('synced_at',?)",
-        [format_rfc3339(OffsetDateTime::now_utc())],
+        [format_rfc3339(adam_localtime::now_local())],
     )?;
     if !p.revision.is_empty() {
         tx.execute(
