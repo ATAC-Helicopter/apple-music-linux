@@ -362,6 +362,7 @@ impl ApiServer {
             // The clients that reach Apple.
             e.with_network_in_place();
             e.autoeq = Some(Arc::new(adam_dsp::autoeq::AutoEq::new()));
+            e.spatial_dir = Some(adam_appdir::config());
             e.vlc = adam_vlc::Player::new().ok().map(Arc::new);
             e
         });
