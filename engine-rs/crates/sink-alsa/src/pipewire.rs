@@ -48,15 +48,21 @@ impl Runner for ProcessRunner {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("{program}: {e}"))?;
+        // The output is read while the child runs: `pw-dump` prints far more than a pipe holds (hundreds of KB on a
+        // real desktop), so a child nobody reads from blocks on its write and never exits.
+        let reader = child.stdout.take().map(|mut s| {
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let mut out = String::new();
+                let _ = s.read_to_string(&mut out);
+                out
+            })
+        });
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
-                    let mut out = String::new();
-                    if let Some(mut s) = child.stdout.take() {
-                        use std::io::Read;
-                        let _ = s.read_to_string(&mut out);
-                    }
+                    let out = reader.map(|r| r.join().unwrap_or_default()).unwrap_or_default();
                     return if status.success() {
                         Ok(out)
                     } else {
@@ -66,6 +72,7 @@ impl Runner for ProcessRunner {
                 Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
                 Ok(None) => {
                     let _ = child.kill();
+                    let _ = child.wait(); // closes the pipe, which ends the reader
                     return Err(format!("{program} did not answer"));
                 }
                 Err(e) => return Err(format!("{program}: {e}")),
@@ -171,6 +178,28 @@ impl<R: Runner> Drop for PipeWireRelease<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The real runner against a child that prints more than a pipe buffer holds (what `pw-dump` does).
+    #[cfg(unix)]
+    #[test]
+    fn the_process_runner_collects_output_larger_than_a_pipe_buffer() {
+        let t = Instant::now();
+        let out = ProcessRunner
+            .run("sh", &["-c", "yes x | head -c 300000"])
+            .expect("a child that prints 300 KB and exits is a success");
+        assert_eq!(out.len(), 300_000);
+        assert!(
+            t.elapsed() < Duration::from_secs(4),
+            "it must not wait out the 5 s timeout"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_process_runner_gives_up_on_a_child_that_never_answers() {
+        let err = ProcessRunner.run("sleep", &["30"]).unwrap_err();
+        assert!(err.contains("did not answer"), "{err}");
+    }
     use std::sync::{Arc, Mutex};
 
     const DUMP: &str = r#"[
