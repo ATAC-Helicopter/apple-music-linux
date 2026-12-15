@@ -289,6 +289,7 @@ dependencies = [
  "adam-diskcache",
  "adam-drm",
  "adam-drm-sys",
+ "adam-dsp",
  "adam-export",
  "adam-fairplay",
  "adam-hls",
