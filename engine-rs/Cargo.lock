@@ -371,6 +371,8 @@ name = "adam-sink-wasapi"
 version = "0.0.0"
 dependencies = [
  "adam-sink",
+ "libloading",
+ "rtrb",
  "wasapi",
  "windows",
 ]
@@ -2189,6 +2191,12 @@ checksum = "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
 dependencies = [
  "thiserror",
 ]
+
+[[package]]
+name = "rtrb"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "342e1478a6e1c839e7405033eabfdc954d4d5dabd39f34e83420a43a95acfb04"
 
 [[package]]
 name = "rusqlite"
