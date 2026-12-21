@@ -11,7 +11,7 @@ use gpui::{
 use gpui::{linear_color_stop, linear_gradient};
 use std::time::Duration;
 
-use super::{App, State, art, clock, loading, opens, song_row};
+use super::{App, State, art, clock, loading, motion_cache::MotionCache, opens, song_row};
 use crate::load::{Loaded, Source};
 
 const WINDOW: u32 = 0x171717;
@@ -57,7 +57,7 @@ fn tile_sized(
     w: f32,
     h: f32,
     tall: bool,
-    frame: Option<(std::path::PathBuf, Vec<std::path::PathBuf>)>,
+    frame: Option<(std::path::PathBuf, Vec<std::path::PathBuf>, &gpui::Entity<MotionCache>)>,
 ) -> Div {
     let cover = div()
         .relative()
@@ -69,9 +69,9 @@ fn tile_sized(
         .bg(rgb(0x1d1d1f));
     // The next frames are drawn as a barely visible pixel so they are already decoded when their turn comes;
     // loading each one on demand made the card flash.
-    let (frame, ahead) = match frame {
-        Some((f, a)) => (Some(f), a),
-        None => (None, Vec::new()),
+    let (frame, ahead, cache) = match frame {
+        Some((frame, ahead, cache)) => (Some(frame), ahead, Some(cache)),
+        None => (None, Vec::new(), None),
     };
     let picture = if let Some(f) = frame {
         Some(f)
@@ -85,20 +85,29 @@ fn tile_sized(
         art(loaded, item, false)
     };
     let cover = match picture {
-        Some(path) => cover.child(img(path).w(px(w)).h(px(h)).object_fit(ObjectFit::Cover)),
+        Some(path) => {
+            let picture = img(path).w(px(w)).h(px(h)).object_fit(ObjectFit::Cover);
+            cover.child(if let Some(cache) = cache {
+                picture.image_cache(cache)
+            } else {
+                picture
+            })
+        }
         None => cover,
     };
-    let cover = ahead.into_iter().fold(cover, |c, p| {
-        c.child(
+    let cover = if let Some(cache) = cache {
+        cover.children(ahead.into_iter().map(|path| {
             div()
                 .absolute()
                 .top_0()
                 .left_0()
                 .size(px(1.))
                 .opacity(0.01)
-                .child(img(p).size(px(1.))),
-        )
-    });
+                .child(img(path).image_cache(cache).size(px(1.)))
+        }))
+    } else {
+        cover
+    };
     let cover = if item.play.is_some() {
         cover.child(
             div()
@@ -788,7 +797,11 @@ fn shelf(app: &mut App, loaded: &Loaded, index: usize, s: &Section, cx: &mut Con
                     for (n, i) in s.items.iter().enumerate() {
                         let frame = app.motion.get(&i.id).map(|f| {
                             let at = app.frame % f.len();
-                            (f[at].clone(), (1..=4).map(|k| f[(at + k) % f.len()].clone()).collect())
+                            (
+                                f[at].clone(),
+                                (1..=4).map(|k| f[(at + k) % f.len()].clone()).collect(),
+                                &app.motion_cache,
+                            )
                         });
                         let t = tile_sized(loaded, i, 240., 320., true, frame);
                         row = row.child(match opens(i) {

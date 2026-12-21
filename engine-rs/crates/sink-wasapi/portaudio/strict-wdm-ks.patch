@@ -1,0 +1,42 @@
+diff --git a/include/pa_win_wdmks.h b/include/pa_win_wdmks.h
+index bc2f689..5e96767 100644
+--- a/include/pa_win_wdmks.h
++++ b/include/pa_win_wdmks.h
+@@ -71,0 +72,5 @@ extern "C"
++        /** Require the requested integer output sample resolution and channel count.
++         * WaveRT may carry packed 24-bit values in a 32-bit container with 24 valid bits.
++         */
++        paWinWDMKSRequireExactOutput = (1 << 2),
++
+diff --git a/src/hostapi/wdmks/pa_win_wdmks.c b/src/hostapi/wdmks/pa_win_wdmks.c
+index 161c264..2462cd1 100644
+--- a/src/hostapi/wdmks/pa_win_wdmks.c
++++ b/src/hostapi/wdmks/pa_win_wdmks.c
+@@ -4290 +4290 @@ static PaError ValidateSpecificStreamParameters(
+-        if (!!(streamInfo->flags & ~(paWinWDMKSOverrideFramesize | paWinWDMKSUseGivenChannelMask)))
++        if (!!(streamInfo->flags & ~(paWinWDMKSOverrideFramesize | paWinWDMKSUseGivenChannelMask | paWinWDMKSRequireExactOutput)))
+@@ -4295,0 +4296,3 @@ static PaError ValidateSpecificStreamParameters(
++        if (isInput && (streamInfo->flags & paWinWDMKSRequireExactOutput))
++            return paIncompatibleHostApiSpecificStreamInfo;
++
+@@ -4616,0 +4620 @@ static PaError OpenStream( struct PaUtilHostApiRepresentation *hostApi,
++        const int exact = pInfo && (pInfo->flags & paWinWDMKSRequireExactOutput);
+@@ -4633 +4637,7 @@ static PaError OpenStream( struct PaUtilHostApiRepresentation *hostApi,
+-        hostOutputSampleFormat = PaUtil_SelectClosestAvailableFormat( pPin->formats, outputSampleFormat );
++        if (exact && outputSampleFormat != paInt16 && outputSampleFormat != paInt24 && outputSampleFormat != paInt32)
++        {
++            result = paSampleFormatNotSupported;
++            goto error;
++        }
++        hostOutputSampleFormat = exact ? outputSampleFormat
++            : PaUtil_SelectClosestAvailableFormat( pPin->formats, outputSampleFormat );
+@@ -4674 +4684 @@ static PaError OpenStream( struct PaUtilHostApiRepresentation *hostApi,
+-                if( result != paNoError && result != paDeviceUnavailable )
++                if( result != paNoError && result != paDeviceUnavailable && (!exact || (validBitsPerSample == 0 && channelsToProbe <= 2)) )
+@@ -4696 +4706 @@ static PaError OpenStream( struct PaUtilHostApiRepresentation *hostApi,
+-                if (channelsToProbe < (unsigned)pPin->maxChannels)
++                if (!exact && channelsToProbe < (unsigned)pPin->maxChannels)
+@@ -4711,0 +4722,3 @@ static PaError OpenStream( struct PaUtilHostApiRepresentation *hostApi,
++            if (exact)
++                break;
++

@@ -180,7 +180,7 @@ fn country(sf: &str) -> &str {
 
 #[derive(Clone)]
 pub struct Loaded {
-    pub page: Page,
+    pub page: Arc<Page>,
     pub art: HashMap<String, PathBuf>,
 }
 
@@ -495,7 +495,10 @@ pub fn load(source: &Source, eager: usize) -> Result<Loaded> {
         }
     };
     let art = fetch_art(&page, 0, eager);
-    Ok(Loaded { page, art })
+    Ok(Loaded {
+        page: Arc::new(page),
+        art,
+    })
 }
 
 /// The pictures of `count` sections from `start`, downloaded (or found on disk) for lazy loading.

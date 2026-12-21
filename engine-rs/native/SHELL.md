@@ -20,4 +20,4 @@ Use **Open file** in the player bar to play an unprotected ALAC file through the
 
 On Fedora, the native build uses the development packages for Fontconfig, XCB and XKB Common (including `libxkbcommon-x11-devel`).
 
-Linux uses a raw ALSA hardware device. Set `ADAM_ALSA_DEVICE=hw:CARD=<card>,DEV=<device>` to choose an endpoint listed by `aplay -l`. A busy device or an unsupported source format is reported in the player bar. Windows uses the default render endpoint in WASAPI exclusive mode. The player runs at unity gain, so set a comfortable listening level on the hardware before starting playback.
+Linux uses a raw ALSA hardware device. Set `ADAM_ALSA_DEVICE=hw:CARD=<card>,DEV=<device>` to choose an endpoint listed by `aplay -l`. A busy device or an unsupported source format is reported in the player bar. Windows uses the default render endpoint in WASAPI exclusive mode. [Optional WDM Kernel Streaming setup](../crates/sink-wasapi/portaudio/README.md). The player runs at unity gain, so set a comfortable listening level on the hardware before starting playback.

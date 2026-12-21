@@ -228,26 +228,31 @@ impl Engine {
 
     /// Hands every whole period in `pending` to the device, waiting for its event before each one once it runs.
     fn pump(&mut self) -> Result<(), SinkError> {
+        let mut offset = 0;
         loop {
             let Some(s) = self.session.as_mut() else { return Ok(()) };
             let need = s.period_bytes();
-            if need == 0 || self.pending.len() < need {
+            if need == 0 || self.pending.len() - offset < need {
+                self.pending.drain(..offset);
                 return Ok(());
             }
             if s.started
                 && let Err(e) = s.event.wait_for_event(EVENT_TIMEOUT_MS)
             {
+                self.pending.drain(..offset);
                 return Err(self.fail(e));
             }
-            let s = self.session.as_mut().expect("checked");
-            let chunk: Vec<u8> = self.pending.drain(..need).collect();
-            if let Err(e) = s.render.write_to_device(&chunk, None) {
+            let end = offset + need;
+            if let Err(e) = s.render.write_to_device(&self.pending[offset..end], None) {
+                self.pending.drain(..offset);
                 return Err(self.fail(e));
             }
+            offset = end;
             s.submitted += s.buffer_frames as u64;
             if !s.started {
                 // The first period is in: now the clock may run.
                 if let Err(e) = s.client.start_stream() {
+                    self.pending.drain(..offset);
                     return Err(self.fail(e));
                 }
                 s.started = true;
@@ -296,9 +301,7 @@ impl Engine {
         };
         let channels = self.negotiated.as_ref().map_or(1, |n| usize::from(n.channels)).max(1);
         let whole = frames.len() / channels * channels;
-        let mut bytes = Vec::new();
-        pack_samples(cand.container, &frames[..whole], &mut bytes);
-        self.pending.extend_from_slice(&bytes);
+        pack_samples(cand.container, &frames[..whole], &mut self.pending);
         if !self.paused {
             self.pump()?;
         }
@@ -415,7 +418,7 @@ impl Drop for Engine {
 
 enum Cmd {
     Open(StreamFormat, Sender<Result<Negotiated, SinkError>>),
-    Write(Vec<i32>, Sender<Result<usize, SinkError>>),
+    Write(Vec<i32>, Sender<(Result<usize, SinkError>, Vec<i32>)>),
     Delay(Sender<u64>),
     Pause(Sender<()>),
     Resume(Sender<()>),
@@ -429,6 +432,7 @@ pub struct WasapiSink {
     tx: Sender<Cmd>,
     events_rx: Option<Receiver<DeviceEvent>>,
     worker: Option<std::thread::JoinHandle<()>>,
+    samples: Vec<i32>,
 }
 
 impl WasapiSink {
@@ -443,7 +447,7 @@ impl WasapiSink {
                 for cmd in rx {
                     match cmd {
                         Cmd::Open(w, r) => drop(r.send(e.open(w))),
-                        Cmd::Write(f, r) => drop(r.send(e.write(&f))),
+                        Cmd::Write(f, r) => drop(r.send((e.write(&f), f))),
                         Cmd::Delay(r) => drop(r.send(e.delay_frames())),
                         Cmd::Pause(r) => drop({
                             e.pause();
@@ -474,6 +478,7 @@ impl WasapiSink {
             tx,
             events_rx: Some(events_rx),
             worker,
+            samples: Vec::new(),
         }
     }
 
@@ -491,8 +496,12 @@ impl AudioOutputSink for WasapiSink {
     }
 
     fn write(&mut self, frames: &[i32]) -> Result<usize, SinkError> {
-        self.call(|r| Cmd::Write(frames.to_vec(), r))
-            .unwrap_or(Err(SinkError::Invalidated))
+        let mut samples = std::mem::take(&mut self.samples);
+        samples.clear();
+        samples.extend_from_slice(frames);
+        let (result, samples) = self.call(|r| Cmd::Write(samples, r)).ok_or(SinkError::Invalidated)?;
+        self.samples = samples;
+        result
     }
 
     fn delay_frames(&self) -> u64 {

@@ -32,12 +32,9 @@ fn make_player() -> Result<Player> {
 
 #[cfg(windows)]
 fn make_player() -> Result<Player> {
-    use adam_sink_wasapi::{WasapiConfig, WasapiSink};
-
-    Ok(Player::new(
-        WasapiSink::new(WasapiConfig::default()),
-        PlayerConfig::default(),
-    ))
+    let output = adam_sink_wasapi::WindowsOutput::from_env().map_err(|error| anyhow!(error))?;
+    let sink = output.make().map_err(|error| anyhow!(error))?;
+    Ok(Player::new(sink, PlayerConfig::default()))
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]

@@ -40,7 +40,7 @@ pub fn platform_factory() -> Option<Arc<dyn SinkFactory>> {
     }
     #[cfg(windows)]
     {
-        Some(Arc::new(WasapiFactory))
+        Some(Arc::new(WindowsFactory(adam_sink_wasapi::WindowsOutput::from_env())))
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
@@ -64,18 +64,16 @@ impl SinkFactory for AlsaFactory {
 }
 
 #[cfg(windows)]
-struct WasapiFactory;
+struct WindowsFactory(Result<adam_sink_wasapi::WindowsOutput, String>);
 
 #[cfg(windows)]
-impl SinkFactory for WasapiFactory {
+impl SinkFactory for WindowsFactory {
     fn name(&self) -> &'static str {
-        "wasapi"
+        self.0.as_ref().map_or("windows", |output| output.name())
     }
 
     fn make(&self, _pipewire: bool) -> Result<Box<dyn AudioOutputSink>, String> {
-        Ok(Box::new(adam_sink_wasapi::WasapiSink::new(
-            adam_sink_wasapi::WasapiConfig::default(),
-        )))
+        self.0.clone()?.make()
     }
 }
 
