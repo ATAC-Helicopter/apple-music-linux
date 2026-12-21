@@ -14,6 +14,7 @@ use gpui::{
 
 mod figma;
 mod local_audio;
+mod motion_cache;
 
 use crate::load::{self, Loaded, Source};
 
@@ -59,7 +60,9 @@ pub struct App {
     /// Frames of the animated portrait cards, by item id, and the frame being shown.
     motion: std::collections::HashMap<String, Vec<std::path::PathBuf>>,
     frame: usize,
-    ticking: bool,
+    motion_tick: Option<gpui::Task<()>>,
+    motion_cache: gpui::Entity<motion_cache::MotionCache>,
+    page_task: Option<gpui::Task<()>>,
     /// Sideways scroll offset of each row (negative), and the window width, for clamping it.
     rows: std::collections::HashMap<String, f32>,
     view_w: f32,
@@ -115,7 +118,9 @@ impl App {
             sidebar_pinned: false,
             motion: Default::default(),
             frame: 0,
-            ticking: false,
+            motion_tick: None,
+            motion_cache: motion_cache::MotionCache::new(cx),
+            page_task: None,
             rows: Default::default(),
             view_w: 1200.,
             pages: Vec::new(),
@@ -163,6 +168,10 @@ impl App {
 
     fn fetch(&mut self, source: Source, cx: &mut Context<Self>) {
         self.source = source.clone();
+        if source != Source::Home && self.motion_tick.take().is_some() {
+            self.motion_cache = motion_cache::MotionCache::new(cx);
+        }
+        self.page_task = None;
         if let Some(l) = self
             .pages
             .iter()
@@ -180,7 +189,7 @@ impl App {
             self.state = State::Loading;
         }
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        self.page_task = Some(cx.spawn(async move |this, cx| {
             let src = source.clone();
             let result = cx
                 .background_executor()
@@ -238,8 +247,7 @@ impl App {
                 }
                 start += 2;
             }
-        })
-        .detach();
+        }));
     }
 
     /// Remembers a page (the eight most recent) for instant return.
@@ -254,14 +262,18 @@ impl App {
     /// Cuts the loops of the animated portrait cards into frames, one card at a time, and keeps the frame counter
     /// running while there is anything to animate.
     fn start_motion(&mut self, l: &Loaded, cx: &mut Context<Self>) {
+        if self.source != Source::Home {
+            return;
+        }
         let jobs: Vec<(String, String)> = l
             .page
             .sections
             .iter()
             .filter(|s| s.display.as_deref() == Some("MusicNotesHeroShelf"))
             .flat_map(|s| s.items.iter())
-            .filter(|i| !self.motion.contains_key(&i.id))
             .filter_map(|i| Some((i.id.clone(), i.motion.clone()?)))
+            .take(8)
+            .filter(|(id, _)| !self.motion.contains_key(id))
             .collect();
         if !jobs.is_empty() {
             cx.spawn(async move |this, cx| {
@@ -284,9 +296,8 @@ impl App {
             })
             .detach();
         }
-        if !self.ticking {
-            self.ticking = true;
-            cx.spawn(async move |this, cx| {
+        if self.motion_tick.is_none() {
+            self.motion_tick = Some(cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(Duration::from_millis(100)).await;
                     let alive = this.update(cx, |app, cx| {
@@ -299,8 +310,7 @@ impl App {
                         return;
                     }
                 }
-            })
-            .detach();
+            }));
         }
     }
 
