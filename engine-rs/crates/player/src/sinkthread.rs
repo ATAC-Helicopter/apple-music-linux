@@ -281,19 +281,22 @@ fn write_block<S: AudioOutputSink>(
             chunk_end = (off + period_frames * ch).min(data.len());
             volume = g.volume;
         }
-        scratch.clear();
-        scratch.extend_from_slice(&data[off..chunk_end]);
-        VolumeCurve::new(volume).apply(scratch);
-        if dup {
-            let mono = std::mem::take(scratch);
-            scratch.reserve(mono.len() * 2);
-            for s in &mono {
-                scratch.push(*s);
-                scratch.push(*s);
+        let source = &data[off..chunk_end];
+        let curve = VolumeCurve::new(volume);
+        let samples = if dup || !curve.is_unity() {
+            scratch.clear();
+            if dup {
+                scratch.extend(source.iter().flat_map(|&sample| [sample, sample]));
+            } else {
+                scratch.extend_from_slice(source);
             }
-        }
+            curve.apply(scratch);
+            scratch.as_slice()
+        } else {
+            source
+        };
         let offered = (chunk_end - off) / ch;
-        match sink.write(scratch) {
+        match sink.write(samples) {
             Ok(n) => {
                 let n = n.min(offered);
                 let d = sink.delay_frames();
